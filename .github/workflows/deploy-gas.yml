@@ -25,13 +25,15 @@ jobs:
         run: npm install -g @google/clasp
 
       - name: Write clasp credentials & project config
+        id: check_secrets
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
         run: |
           if [ -z "$CLASPRC_JSON" ] || [ -z "$GAS_SCRIPT_ID" ]; then
-            echo "ERROR: Please configure CLASPRC_JSON and GAS_SCRIPT_ID in GitHub Repository Secrets."
-            exit 1
+            echo "::warning::Skipping GAS deploy: please add CLASPRC_JSON and GAS_SCRIPT_ID in Settings > Secrets and variables > Actions."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "$CLASPRC_JSON" > ~/.clasprc.json
           cat <<EOF > .clasp.json
@@ -40,11 +42,14 @@ jobs:
             "rootDir": "gas"
           }
           EOF
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Push code to Google Apps Script
+        if: steps.check_secrets.outputs.ready == 'true'
         run: clasp push --force
 
       - name: Create new version & update Web App deployment (optional)
+        if: steps.check_secrets.outputs.ready == 'true'
         env:
           GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
         run: |

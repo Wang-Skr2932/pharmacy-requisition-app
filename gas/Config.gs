@@ -10,6 +10,7 @@ var CONFIG = {
   TIMEZONE: 'Asia/Bangkok',
   PDF_FOLDER_NAME: 'Pharmacy_Requisition_PDFs',
   DEFAULT_UNIT_NAME: 'คลังยาย่อย / ห้องจ่ายยา',
+  DEFAULT_SPREADSHEET_ID: '1CbDK9GOfmr9hOrQrshxHLIItEoVZWmeegcCONCr5nhA',
 
   SHEETS: {
     DRUGS: 'Drugs_Master',
@@ -97,7 +98,7 @@ function getSpreadsheet_() {
   var active = SpreadsheetApp.getActiveSpreadsheet();
   if (active) return active;
 
-  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') || CONFIG.DEFAULT_SPREADSHEET_ID;
   if (id) return SpreadsheetApp.openById(id);
 
   throw new Error('ไม่พบ Spreadsheet กรุณาผูกสคริปต์กับ Google Sheet หรือตั้งค่า Script Property: SPREADSHEET_ID');

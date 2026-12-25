@@ -2,6 +2,11 @@
 
 แอปพลิเคชันจัดการสต็อกและใบเบิกยา (อ้างอิงข้อมูลและรูปแบบฟอร์มจริงจาก `ใบเบิกยาาา-y0fzba.xlsx` จำนวน 28 รายการ) เชื่อมต่อครบทั้ง **Google Sheets + Google Apps Script + AppSheet + GitHub**
 
+### ลิงก์ระบบที่สร้างแล้ว
+- **Google Sheets Database:** https://docs.google.com/spreadsheets/d/1CbDK9GOfmr9hOrQrshxHLIItEoVZWmeegcCONCr5nhA/edit (ID: `1CbDK9GOfmr9hOrQrshxHLIItEoVZWmeegcCONCr5nhA`)
+- **GitHub Repository:** https://github.com/Wang-Skr2932/pharmacy-requisition-app
+- **Web App (GitHub Pages):** https://wang-skr2932.github.io/pharmacy-requisition-app/
+
 ---
 
 ## สถาปัตยกรรมระบบ
