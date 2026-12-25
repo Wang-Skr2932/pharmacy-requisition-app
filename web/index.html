@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบเบิกยาฝ่ายเภสัชกรรม — เชื่อมต่อ AppSheet, GAS &amp; GitHub</title>
+  <meta name="description" content="แอปพลิเคชันเบิกยาและจัดการสต็อกเวชภัณฑ์ฝ่ายเภสัชกรรม เชื่อมต่อ Google Sheets, Google Apps Script, AppSheet และ GitHub Actions" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม</h1>
+          <p>เชื่อมต่อ Google Sheets · Apps Script · AppSheet · GitHub</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="connection-badge" class="mode-badge">โหมดทดลอง (Offline)</span>
+        <button id="btn-sync" class="btn btn-secondary btn-sm hidden" type="button">ซิงค์ข้อมูล</button>
+        <button id="btn-open-settings" class="btn btn-secondary btn-sm" type="button">ตั้งค่าเชื่อมต่อ GAS</button>
+        <button id="btn-print-stock" class="btn btn-secondary btn-sm" type="button">พิมพ์ฟอร์ม A4</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" role="tablist" aria-label="เมนูหลัก">
+      <button class="tab-btn active" data-tab="inventory" role="tab" aria-selected="true" type="button">
+        คลังยา &amp; เบิกยา <span class="tab-count" id="count-drugs">0</span>
+      </button>
+      <button class="tab-btn" data-tab="requisitions" role="tab" aria-selected="false" type="button">
+        ใบเบิกยา <span class="tab-count" id="count-reqs">0</span>
+      </button>
+      <button class="tab-btn" data-tab="transactions" role="tab" aria-selected="false" type="button">
+        ความเคลื่อนไหวสต็อก <span class="tab-count" id="count-tx">0</span>
+      </button>
+      <button class="tab-btn" data-tab="integrations" role="tab" aria-selected="false" type="button">
+        เชื่อมต่อ GAS / AppSheet / GitHub
+      </button>
+    </nav>
+
+    <!-- KPI Strip -->
+    <section class="kpi-row" aria-label="สรุปสถานะคลังยา">
+      <div class="kpi-card">
+        <div class="kpi-label">รายการยาทั้งหมด</div>
+        <div class="kpi-value" id="kpi-total">0</div>
+        <div class="kpi-sub">จากไฟล์ตั้งต้น Excel 28 รายการ</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">ยาหมดสต็อก (คงคลัง = 0)</div>
+        <div class="kpi-value danger" id="kpi-out">0</div>
+        <div class="kpi-sub">ต้องเบิกด่วน</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">ต่ำกว่าเกณฑ์ Min</div>
+        <div class="kpi-value warning" id="kpi-below">0</div>
+        <div class="kpi-sub">รวมรายการที่ควรเบิก</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">รวมจำนวนที่ควรเบิก</div>
+        <div class="kpi-value primary" id="kpi-suggest-sum">0</div>
+        <div class="kpi-sub">สูตร MAX(0, Min - คงคลัง)</div>
+      </div>
+    </section>
+
+    <!-- TAB 1: INVENTORY & REQUISITION BUILDER -->
+    <section id="tab-inventory" class="panel">
+      <div class="panel-toolbar">
+        <div class="toolbar-left">
+          <div class="search-box">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input id="search-input" type="search" placeholder="ค้นหารหัสยา หรือชื่อเวชภัณฑ์..." />
+          </div>
+          <div class="filter-pills" id="stock-filters">
+            <button class="pill active" data-filter="all" type="button">ทั้งหมด</button>
+            <button class="pill" data-filter="out" type="button">หมดสต็อก</button>
+            <button class="pill" data-filter="below" type="button">ต่ำกว่า Min</button>
+            <button class="pill" data-filter="ok" type="button">ปกติ</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <button id="btn-autofill-below" class="btn btn-primary btn-sm" type="button">เติมทุกรายการต่ำกว่า Min</button>
+          <button id="btn-clear-basket" class="btn btn-secondary btn-sm" type="button">ล้างที่เลือก</button>
+          <button id="btn-add-drug" class="btn btn-secondary btn-sm" type="button">+ เพิ่มรายการยา</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="center" style="width:44px">เลือก</th>
+              <th class="center" style="width:52px">ลำดับ</th>
+              <th style="width:96px">รหัสยา</th>
+              <th>รายการเวชภัณฑ์</th>
+              <th class="center" style="width:105px">สถานะ</th>
+              <th class="num" style="width:90px">Min</th>
+              <th class="num" style="width:105px">คงคลัง (แก้ไขได้)</th>
+              <th class="num" style="width:96px">ควรเบิก</th>
+              <th class="num" style="width:110px">จำนวนเบิก</th>
+              <th class="center" style="width:60px">แก้ไข</th>
+            </tr>
+          </thead>
+          <tbody id="inventory-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: REQUISITIONS -->
+    <section id="tab-requisitions" class="panel hidden">
+      <div class="panel-toolbar">
+        <div class="toolbar-left">
+          <div class="filter-pills" id="req-filters">
+            <button class="pill active" data-req-filter="all" type="button">ทั้งหมด</button>
+            <button class="pill" data-req-filter="รอจ่าย" type="button">รอจ่าย</button>
+            <button class="pill" data-req-filter="จ่ายแล้ว" type="button">จ่ายแล้ว</button>
+            <button class="pill" data-req-filter="รับเข้าคลังแล้ว" type="button">รับเข้าคลังแล้ว</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <button id="btn-export-reqs-csv" class="btn btn-secondary btn-sm" type="button">ส่งออก CSV ใบเบิก</button>
+        </div>
+      </div>
+      <div id="req-list" class="req-list"></div>
+    </section>
+
+    <!-- TAB 3: TRANSACTIONS -->
+    <section id="tab-transactions" class="panel hidden">
+      <div class="panel-toolbar">
+        <div class="toolbar-left">
+          <strong style="font-size:14px">ประวัติความเคลื่อนไหวสต็อก (Audit Log)</strong>
+        </div>
+        <div class="toolbar-right">
+          <button id="btn-export-drugs-csv" class="btn btn-secondary btn-sm" type="button">ส่งออก Drugs_Master.csv</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:145px">วันที่เวลา</th>
+              <th class="center" style="width:90px">ประเภท</th>
+              <th style="width:135px">เลขที่อ้างอิง</th>
+              <th style="width:90px">รหัสยา</th>
+              <th>รายการเวชภัณฑ์</th>
+              <th class="num" style="width:95px">เปลี่ยนแปลง</th>
+              <th class="num" style="width:85px">ก่อน</th>
+              <th class="num" style="width:85px">หลัง</th>
+              <th style="width:125px">ผู้ดำเนินการ</th>
+            </tr>
+          </thead>
+          <tbody id="tx-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 4: INTEGRATIONS -->
+    <section id="tab-integrations" class="panel hidden">
+      <div class="integration-grid">
+        <div class="int-card">
+          <h3>1. Google Sheets &amp; Google Apps Script</h3>
+          <p>ไฟล์ Backend ทั้งหมดอยู่ในโฟลเดอร์ <code>gas/</code> รันฟังก์ชัน <code>setupDatabase()</code> ครั้งเดียวเพื่อสร้างทั้ง 5 ชีตและใส่ยา 28 รายการอัตโนมัติ</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" id="btn-open-settings-2" type="button">ตั้งค่า Web App URL</button>
+            <button class="btn btn-secondary btn-sm" id="btn-download-master-csv" type="button">ดาวน์โหลด Drugs_Master.csv</button>
+            <button class="btn btn-secondary btn-sm" id="btn-download-report-csv" type="button">ดาวน์โหลดฟอร์ม Excel CSV</button>
+          </div>
+          <pre class="code-block">GET  {GAS_URL}?action=ping
+GET  {GAS_URL}?action=getBootstrap
+POST {GAS_URL}  {"action":"createRequisition","items":[...]}
+POST {GAS_URL}  {"action":"generatePdf","req_id":"REQ-..."}</pre>
+        </div>
+
+        <div class="int-card">
+          <h3>2. AppSheet Mobile App (Webhook)</h3>
+          <p>สร้าง Bot ใน AppSheet เพื่อส่ง HTTP POST JSON มายัง Google Apps Script เมื่อเปลี่ยนสถานะเป็น <code>จ่ายแล้ว</code> หรือ <code>รับเข้าคลังแล้ว</code> รายละเอียดเต็มอยู่ที่ <code>appsheet/APPSHEET_SETUP_TH.md</code></p>
+          <pre id="appsheet-snippet" class="code-block">{
+  "action": "appsheet_receive",
+  "token": "YOUR_API_TOKEN",
+  "req_id": "&lt;&lt;[เลขที่ใบเบิก]&gt;&gt;",
+  "receiver": "&lt;&lt;USEREMAIL()&gt;&gt;"
+}</pre>
+          <div>
+            <button class="btn btn-secondary btn-sm" id="btn-copy-webhook" type="button">คัดลอก Webhook JSON</button>
+          </div>
+        </div>
+
+        <div class="int-card span-2">
+          <h3>3. GitHub Repository &amp; Auto-Deploy (CI/CD)</h3>
+          <p>โปรเจกต์มาพร้อม GitHub Actions 2 ตัวใน <code>.github/workflows/</code>: อัปเดตโค้ดขึ้น <strong>Google Apps Script</strong> ด้วย <code>clasp</code> อัตโนมัติ (<code>deploy-gas.yml</code>) และเผยแพร่เว็บแอปฯ ขึ้น <strong>GitHub Pages</strong> ฟรี (<code>deploy-pages.yml</code>)</p>
+          <pre class="code-block"># ตั้งค่า GitHub Secrets (Settings &gt; Secrets and variables &gt; Actions)
+CLASPRC_JSON       = เนื้อหาไฟล์ ~/.clasprc.json (หลังรัน npm run clasp:login)
+GAS_SCRIPT_ID      = Script ID จาก Apps Script &gt; Project Settings
+GAS_DEPLOYMENT_ID  = (ไม่บังคับ) Deployment ID เพื่ออัปเดตเวอร์ชัน Web App อัตโนมัติ
+
+# Push ขึ้น GitHub
+git init &amp;&amp; git add . &amp;&amp; git commit -m "feat: pharmacy requisition app"
+git remote add origin https://github.com/&lt;USERNAME&gt;/pharmacy-requisition-app.git
+git push -u origin main</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Sticky Bottom Action Bar -->
+  <div id="action-bar" class="action-bar" role="region" aria-label="แถบสร้างใบเบิก">
+    <div class="action-bar-inner">
+      <div class="action-summary">
+        <span>เลือกไว้ <strong id="bar-item-count">0</strong> รายการ</span>
+        <span>รวมจำนวนเบิก <strong id="bar-total-qty">0</strong> หน่วย</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="btn-bar-clear" class="btn btn-secondary btn-sm" type="button">ล้างรายการ</button>
+        <button id="btn-open-create-req" class="btn btn-primary" type="button">สร้างใบเบิกยา</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Create Requisition -->
+  <div id="modal-create-req" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="title-create-req">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="title-create-req">สร้างใบเบิกยาใหม่</h2>
+        <button class="btn btn-ghost" data-close="modal-create-req" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <form id="form-create-req">
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="req-dept">หน่วยงาน / คลังย่อย</label>
+              <input id="req-dept" class="form-control" type="text" value="คลังยาย่อย / ห้องจ่ายยา" required />
+            </div>
+            <div class="form-group">
+              <label for="req-date">วันที่เบิก</label>
+              <input id="req-date" class="form-control" type="date" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="req-requester">ชื่อผู้เบิก</label>
+            <input id="req-requester" class="form-control" type="text" placeholder="เช่น ภญ.สมหญิง ใจดี" required />
+          </div>
+          <div class="form-group">
+            <label for="req-note">หมายเหตุ</label>
+            <input id="req-note" class="form-control" type="text" placeholder="เช่น เบิกประจำสัปดาห์ / ด่วน" />
+          </div>
+          <div style="margin-top:12px">
+            <strong style="font-size:13px">รายการที่จะเบิก (<span id="modal-req-count">0</span> รายการ · รวม <span id="modal-req-sum">0</span> หน่วย)</strong>
+            <div id="modal-req-preview" class="table-wrap" style="margin-top:8px;max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:8px"></div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" data-close="modal-create-req" type="button">ยกเลิก</button>
+          <button class="btn btn-primary" type="submit">บันทึกใบเบิกยา</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Dispense / Receive Requisition -->
+  <div id="modal-fulfill" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="title-fulfill">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2 id="title-fulfill">จัดการใบเบิก</h2>
+        <button class="btn btn-ghost" data-close="modal-fulfill" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group" style="max-width:340px">
+          <label id="fulfill-actor-label" for="fulfill-actor">ชื่อผู้ดำเนินการ</label>
+          <input id="fulfill-actor" class="form-control" type="text" placeholder="ระบุชื่อเจ้าหน้าที่/เภสัชกร" />
+        </div>
+        <div id="fulfill-table-wrap" class="table-wrap" style="border:1px solid var(--border);border-radius:8px"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" data-close="modal-fulfill" type="button">ยกเลิก</button>
+        <button id="btn-submit-fulfill" class="btn btn-primary" type="button">ยืนยัน</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add/Edit Drug -->
+  <div id="modal-drug" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="title-drug">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="title-drug">เพิ่มรายการยาใหม่</h2>
+        <button class="btn btn-ghost" data-close="modal-drug" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <form id="form-drug">
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="drug-code">รหัสยา (รักษาเลข 0 นำหน้า)</label>
+              <input id="drug-code" class="form-control mono" type="text" required placeholder="เช่น 0703163" />
+            </div>
+            <div class="form-group">
+              <label for="drug-unit">หน่วยนับ</label>
+              <input id="drug-unit" class="form-control" type="text" value="ขวด" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="drug-name">รายการเวชภัณฑ์</label>
+            <input id="drug-name" class="form-control" type="text" required placeholder="เช่น *Paracetamol syr 120mg/5ml 60ml" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="drug-min">Min (เกณฑ์ขั้นต่ำ)</label>
+              <input id="drug-min" class="form-control num" type="number" min="0" required value="100" />
+            </div>
+            <div class="form-group">
+              <label for="drug-stock">คงคลังปัจจุบัน</label>
+              <input id="drug-stock" class="form-control num" type="number" min="0" required value="0" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="drug-category">หมวดหมู่</label>
+            <input id="drug-category" class="form-control" type="text" value="ยาน้ำ/เวชภัณฑ์เด็ก" />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" data-close="modal-drug" type="button">ยกเลิก</button>
+          <button class="btn btn-primary" type="submit">บันทึกรายการยา</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: GAS Connection Settings -->
+  <div id="modal-settings" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="title-settings">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="title-settings">เชื่อมต่อ Google Apps Script API</h2>
+        <button class="btn btn-ghost" data-close="modal-settings" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <form id="form-settings">
+        <div class="modal-body">
+          <p style="margin-top:0;font-size:13px;color:var(--text-secondary)">
+            วางลิงก์ Web App URL ที่ได้จากการ Deploy โฟลเดอร์ <code>gas/</code> เพื่อให้หน้าเว็บซิงค์ข้อมูลจริงกับ Google Sheets และ AppSheet (หากเว้นว่างจะใช้งานโหมดทดลองในเครื่อง)
+          </p>
+          <div class="form-group">
+            <label for="setting-gas-url">GAS Web App URL</label>
+            <input id="setting-gas-url" class="form-control mono" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <div class="form-group">
+            <label for="setting-gas-token">API_TOKEN (ไม่บังคับ — ต้องตรงกับ Script Properties)</label>
+            <input id="setting-gas-token" class="form-control mono" type="password" placeholder="เว้นว่างหากไม่ได้ตั้งค่า" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button id="btn-reset-demo" class="btn btn-secondary btn-sm" type="button">รีเซ็ตข้อมูลโหมดทดลอง</button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" data-close="modal-settings" type="button">ปิด</button>
+          <button class="btn btn-primary" type="submit">บันทึกและทดสอบเชื่อมต่อ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Print Layout (A4 matching Excel) -->
+  <section id="print-area" aria-hidden="true"></section>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

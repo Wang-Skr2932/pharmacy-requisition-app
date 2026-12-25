@@ -1,0 +1,14 @@
+{
+  "name": "pharmacy-requisition-app",
+  "version": "1.0.0",
+  "description": "ระบบเบิกยาฝ่ายเภสัชกรรม เชื่อมต่อ Google Sheets, Google Apps Script, AppSheet และ GitHub",
+  "scripts": {
+    "clasp:login": "npx @google/clasp login",
+    "clasp:push": "npx @google/clasp push --force",
+    "clasp:pull": "npx @google/clasp pull",
+    "clasp:open": "npx @google/clasp open",
+    "clasp:deploy": "npx @google/clasp deploy --description \"Manual deploy\"",
+    "preview:web": "python3 -m http.server 8080 --directory web"
+  },
+  "license": "MIT"
+}

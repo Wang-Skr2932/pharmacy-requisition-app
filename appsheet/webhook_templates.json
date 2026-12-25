@@ -1,0 +1,21 @@
+{
+  "_comment": "เปลี่ยน YOUR_API_TOKEN เป็นค่าเดียวกับ Script Property API_TOKEN ใน Google Apps Script (หรือลบ key token ออกหากไม่ได้ตั้งค่า)",
+  "webhook_url_example": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
+  "appsheet_pdf": {
+    "action": "appsheet_pdf",
+    "token": "YOUR_API_TOKEN",
+    "req_id": "<<[เลขที่ใบเบิก]>>"
+  },
+  "appsheet_dispense": {
+    "action": "appsheet_dispense",
+    "token": "YOUR_API_TOKEN",
+    "req_id": "<<[เลขที่ใบเบิก]>>",
+    "approver": "<<[ผู้อนุมัติ/จ่าย]>>"
+  },
+  "appsheet_receive": {
+    "action": "appsheet_receive",
+    "token": "YOUR_API_TOKEN",
+    "req_id": "<<[เลขที่ใบเบิก]>>",
+    "receiver": "<<USEREMAIL()>>"
+  }
+}

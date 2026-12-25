@@ -1,0 +1,55 @@
+name: Deploy Google Apps Script
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'gas/**'
+      - '.github/workflows/deploy-gas.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install clasp
+        run: npm install -g @google/clasp
+
+      - name: Write clasp credentials & project config
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$GAS_SCRIPT_ID" ]; then
+            echo "ERROR: Please configure CLASPRC_JSON and GAS_SCRIPT_ID in GitHub Repository Secrets."
+            exit 1
+          fi
+          echo "$CLASPRC_JSON" > ~/.clasprc.json
+          cat <<EOF > .clasp.json
+          {
+            "scriptId": "$GAS_SCRIPT_ID",
+            "rootDir": "gas"
+          }
+          EOF
+
+      - name: Push code to Google Apps Script
+        run: clasp push --force
+
+      - name: Create new version & update Web App deployment (optional)
+        env:
+          GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
+        run: |
+          if [ -n "$GAS_DEPLOYMENT_ID" ]; then
+            clasp deploy --deploymentId "$GAS_DEPLOYMENT_ID" --description "GitHub Actions deploy ${GITHUB_SHA::7}"
+          else
+            echo "GAS_DEPLOYMENT_ID not set — skipped re-deploying Web App version (code pushed successfully)."
+          fi
