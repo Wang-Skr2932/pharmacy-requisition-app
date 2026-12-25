@@ -563,6 +563,23 @@
       }
     });
 
+    const callLineAction = async (action, okMsg) => {
+      if (!state.gasUrl) {
+        toast('กรุณาตั้งค่าเชื่อมต่อ GAS Web App URL ก่อนส่งแจ้งเตือน LINE', 'error');
+        openSettings();
+        return;
+      }
+      try {
+        const res = await gasPost({ action });
+        if (res.skipped) toast('ข้ามการส่ง LINE: ' + (res.reason || 'ยังไม่ได้ตั้งค่า Token/Target ID'), 'error');
+        else toast(okMsg, 'success');
+      } catch (err) {
+        toast('ส่งแจ้งเตือน LINE ไม่สำเร็จ: ' + err.message, 'error');
+      }
+    };
+    document.getElementById('btn-test-line').addEventListener('click', () => callLineAction('testLine', 'ส่งข้อความทดสอบเข้า LINE สำเร็จ!'));
+    document.getElementById('btn-send-lowstock-line').addEventListener('click', () => callLineAction('sendLowStockLine', 'ส่งสรุปยาต่ำกว่า Min เข้า LINE สำเร็จ!'));
+
     // Close modals
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.dataset.close));

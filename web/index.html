@@ -210,6 +210,18 @@ git init &amp;&amp; git add . &amp;&amp; git commit -m "feat: pharmacy requisiti
 git remote add origin https://github.com/&lt;USERNAME&gt;/pharmacy-requisition-app.git
 git push -u origin main</pre>
         </div>
+
+        <div class="int-card span-2">
+          <h3>4. แจ้งเตือนรายการเบิกยาผ่าน LINE (Messaging API)</h3>
+          <p><strong>หมายเหตุ:</strong> LINE Notify ปิดให้บริการแล้วตั้งแต่วันที่ 31 มี.ค. 2568 ระบบนี้ใช้ <strong>LINE Messaging API</strong> ผ่าน LINE OA ฟรี (แพ็กเกจ Free ส่ง Push ได้ 300 ข้อความ/เดือน และพิมพ์คำสั่งตอบกลับอย่าง <code>#id</code>, <code>สรุปยา</code>, <code>ใบเบิกล่าสุด</code> ในแชทได้ฟรีไม่หักโควตา) ดูคู่มือเต็มที่ <code>docs/LINE_SETUP_TH.md</code></p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" id="btn-test-line" type="button">ทดสอบส่งแจ้งเตือน LINE</button>
+            <button class="btn btn-secondary btn-sm" id="btn-send-lowstock-line" type="button">ส่งสรุปยาต่ำกว่า Min เข้า LINE</button>
+          </div>
+          <pre class="code-block"># Script Properties ใน Google Apps Script
+LINE_CHANNEL_ACCESS_TOKEN = Long-lived Channel Access Token
+LINE_TARGET_ID            = Group ID (C...) หรือ User ID (U...) คั่นหลายค่าด้วย ,</pre>
+        </div>
       </div>
     </section>
   </main>

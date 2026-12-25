@@ -10,6 +10,9 @@ function onOpen() {
     .addItem('1. ติดตั้งโครงสร้างชีต + ยา 28 รายการ', 'setupDatabase')
     .addItem('2. อัปเดตรายงานพิมพ์จากสต็อกปัจจุบัน', 'refreshPrintReportFromMenu')
     .addItem('3. สร้างไฟล์ PDF ใบเบิกยา', 'exportCurrentReportPdfFromMenu')
+    .addSeparator()
+    .addItem('4. ทดสอบส่งแจ้งเตือน LINE', 'testLineFromMenu')
+    .addItem('5. ส่งสรุปยาต่ำกว่า Min เข้า LINE', 'sendLowStockLineFromMenu')
     .addToUi();
 }
 
@@ -163,4 +166,14 @@ function refreshPrintReportFromMenu() {
 function exportCurrentReportPdfFromMenu() {
   var res = generatePdfReport_(null);
   SpreadsheetApp.getUi().alert('สร้าง PDF สำเร็จ!\nลิงก์ไฟล์: ' + res.pdfUrl);
+}
+
+function testLineFromMenu() {
+  var res = testLineNotify();
+  SpreadsheetApp.getUi().alert(res.ok ? 'ส่งข้อความทดสอบเข้า LINE สำเร็จ!' : ('ยังส่งไม่สำเร็จ: ' + (res.reason || (res.errors || []).join('\n'))));
+}
+
+function sendLowStockLineFromMenu() {
+  var res = sendLowStockLineSummary();
+  SpreadsheetApp.getUi().alert(res.ok ? 'ส่งสรุปยาต่ำกว่า Min เข้า LINE สำเร็จ!' : ('ยังส่งไม่สำเร็จ: ' + (res.reason || (res.errors || []).join('\n'))));
 }

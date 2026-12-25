@@ -61,6 +61,8 @@
 | `gas/Setup.gs` | ฟังก์ชัน `setupDatabase()` สร้าง 5 ชีต + สูตร + Data Validation + Conditional Formatting |
 | `gas/Code.gs` | REST API (`doGet`/`doPost`) + ตัวรับ Webhook จาก AppSheet |
 | `gas/ReportService.gs` | สร้างชีต `พิมพ์รายงานสรุปรับ-จ่าย-คงเหลือ` และส่งออก A4 PDF ลง Google Drive |
+| `gas/LineService.gs` | ส่งแจ้งเตือนรายการเบิกยา/จ่ายยา/รับเข้า/ยาต่ำกว่า Min ผ่าน **LINE Messaging API** + คำสั่ง Reply ฟรี (`#id`, `สรุปยา`, `ใบเบิกล่าสุด`) |
+| `docs/LINE_SETUP_TH.md` | คู่มือตั้งค่าแจ้งเตือน LINE Messaging API (แทน LINE Notify ที่ยุติให้บริการแล้ว) |
 | `appsheet/APPSHEET_SETUP_TH.md` | คู่มือตั้งค่า AppSheet ทีละตาราง, Slice, Automation Bot และ UX |
 | `appsheet/webhook_templates.json` | ตัวอย่าง JSON Body สำหรับเชื่อม AppSheet Bot → GAS |
 | `web/` | เว็บแอปฯ เบิกยา (HTML + Vanilla CSS/JS) พร้อมพิมพ์ฟอร์ม A4 และทดสอบแบบ Offline Demo ได้ทันที |
