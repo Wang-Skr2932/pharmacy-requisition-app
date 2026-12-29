@@ -380,6 +380,8 @@
             ${canDispense ? `<button type="button" class="btn btn-secondary btn-sm btn-dispense" data-id="${esc(r.req_id)}">บันทึกจ่ายยา</button>` : ''}
             ${canReceive ? `<button type="button" class="btn btn-primary btn-sm btn-receive" data-id="${esc(r.req_id)}">รับเข้าคลัง (+สต็อก)</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm btn-print-req" data-id="${esc(r.req_id)}">พิมพ์ใบเบิก A4</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-copy-line" data-id="${esc(r.req_id)}">คัดลอกข้อความ LINE</button>
+            ${state.gasUrl ? `<button type="button" class="btn btn-secondary btn-sm btn-send-line" data-id="${esc(r.req_id)}">ส่งเข้า LINE</button>` : ''}
             ${state.gasUrl ? `<button type="button" class="btn btn-secondary btn-sm btn-gas-pdf" data-id="${esc(r.req_id)}">สร้าง PDF ลง Drive</button>` : ''}
             ${r.pdf_url ? `<a class="btn btn-ghost btn-sm" href="${esc(r.pdf_url)}" target="_blank" rel="noopener">เปิดไฟล์ PDF ↗</a>` : ''}
           </div>
@@ -521,10 +523,14 @@
       const dispBtn = e.target.closest('.btn-dispense');
       const recvBtn = e.target.closest('.btn-receive');
       const printBtn = e.target.closest('.btn-print-req');
+      const copyLineBtn = e.target.closest('.btn-copy-line');
+      const sendLineBtn = e.target.closest('.btn-send-line');
       const pdfBtn = e.target.closest('.btn-gas-pdf');
       if (dispBtn) openFulfillModal('dispense', dispBtn.dataset.id);
       if (recvBtn) openFulfillModal('receive', recvBtn.dataset.id);
       if (printBtn) printRequisition(printBtn.dataset.id);
+      if (copyLineBtn) handleCopyLineText(copyLineBtn.dataset.id);
+      if (sendLineBtn) handleSendRequisitionLine(sendLineBtn.dataset.id, sendLineBtn);
       if (pdfBtn) handleGenerateGasPdf(pdfBtn.dataset.id, pdfBtn);
     });
 
@@ -578,6 +584,7 @@
       }
     };
     document.getElementById('btn-test-line').addEventListener('click', () => callLineAction('testLine', 'ส่งข้อความทดสอบเข้า LINE สำเร็จ!'));
+    document.getElementById('btn-send-latest-line').addEventListener('click', () => callLineAction('sendLatestRequisitionLine', 'ส่งใบเบิกยาล่าสุดเข้า LINE สำเร็จ!'));
     document.getElementById('btn-send-lowstock-line').addEventListener('click', () => callLineAction('sendLowStockLine', 'ส่งสรุปยาต่ำกว่า Min เข้า LINE สำเร็จ!'));
 
     // Close modals
@@ -906,6 +913,90 @@
       if (res.pdfUrl) window.open(res.pdfUrl, '_blank', 'noopener');
     } catch (err) {
       toast('สร้าง PDF ไม่สำเร็จ: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
+
+  function formatRequisitionLineText(req) {
+    const items = Array.isArray(req.items) ? req.items : [];
+    const unitMap = {};
+    state.drugs.forEach((d) => {
+      if (d.drug_code) unitMap[String(d.drug_code).trim()] = d.unit || '';
+    });
+    const showDisp = req.status === 'จ่ายแล้ว' || req.status === 'รับเข้าคลังแล้ว';
+    const showRecv = req.status === 'รับเข้าคลังแล้ว';
+
+    const lines = [
+      '📋 รายการยาตามใบเบิก',
+      `เลขที่: ${req.req_id}`,
+      `วันที่: ${req.req_date || todayIso()}`,
+      `หน่วยงาน: ${req.department || 'คลังยาย่อย / ห้องจ่ายยา'}`,
+      `ผู้เบิก: ${req.requester || 'ไม่ระบุ'}`,
+      `สถานะ: ${req.status || 'รอจ่าย'}`,
+      '────────────────',
+      `รายการยาที่เบิก (${items.length} รายการ):`
+    ];
+
+    if (!items.length) {
+      lines.push('(ไม่มีรายการยาในใบเบิกนี้)');
+    } else {
+      items.forEach((it, idx) => {
+        const reqQty = Number(it.req_qty) || 0;
+        const dispQty = Number(it.dispensed_qty) || 0;
+        const recvQty = Number(it.received_qty) || 0;
+        const unit = it.unit || unitMap[String(it.drug_code || '').trim()] || 'หน่วย';
+        const parts = [`เบิก ${formatNum(reqQty)} ${unit}`];
+        if (showDisp) parts.push(`จ่าย ${formatNum(dispQty)} ${unit}`);
+        if (showRecv) parts.push(`รับเข้า ${formatNum(recvQty)} ${unit}`);
+        lines.push(`${idx + 1}. ${String(it.drug_name || it.drug_code || 'ไม่ระบุชื่อยา').trim()}`);
+        lines.push(`   ${parts.join(' | ')}`);
+      });
+    }
+
+    lines.push('────────────────');
+    if (req.approver) lines.push(`ผู้จ่ายยา: ${req.approver}`);
+    if (req.note && String(req.note).trim() !== '-') lines.push(`หมายเหตุ: ${req.note}`);
+    if (req.pdf_url) {
+      lines.push('ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (PDF):');
+      lines.push(req.pdf_url);
+    } else {
+      lines.push('ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (PDF): กำลังรอสร้างไฟล์');
+    }
+
+    return lines.join('\n');
+  }
+
+  async function handleCopyLineText(reqId) {
+    const req = state.requisitions.find((r) => r.req_id === reqId);
+    if (!req) return;
+    const text = formatRequisitionLineText(req);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`คัดลอกข้อความใบเบิก ${reqId} สำหรับวางใน LINE แล้ว`, 'success');
+    } catch (_) {
+      window.prompt('คัดลอกข้อความด้านล่างไปวางใน LINE:', text);
+    }
+  }
+
+  async function handleSendRequisitionLine(reqId, btn) {
+    if (!state.gasUrl) {
+      toast('กรุณาตั้งค่าเชื่อมต่อ GAS Web App URL ก่อนส่งแจ้งเตือน LINE', 'error');
+      return;
+    }
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'กำลังส่ง...';
+    try {
+      const res = await gasPost({ action: 'sendRequisitionLine', req_id: reqId });
+      if (res.skipped) {
+        toast('ข้ามการส่ง LINE: ' + (res.reason || 'ยังไม่ได้ตั้งค่า Token/Target ID'), 'error');
+      } else {
+        toast(`ส่งรายการใบเบิก ${reqId} เข้า LINE สำเร็จ!`, 'success');
+      }
+    } catch (err) {
+      toast('ส่งแจ้งเตือน LINE ไม่สำเร็จ: ' + err.message, 'error');
     } finally {
       btn.disabled = false;
       btn.textContent = oldText;

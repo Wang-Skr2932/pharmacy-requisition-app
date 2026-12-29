@@ -84,6 +84,12 @@ function doPost(e) {
       case 'sendLowStockLine':
         result = sendLowStockLineSummary();
         break;
+      case 'sendRequisitionLine':
+        result = notifyLineRequisitionById_(body.req_id || body.reqId || body['เลขที่ใบเบิก']);
+        break;
+      case 'sendLatestRequisitionLine':
+        result = sendLatestRequisitionLine();
+        break;
       // สำหรับ AppSheet Webhook ที่ใช้ชื่อ event
       case 'appsheet_dispense':
         result = dispenseRequisition_(body);
@@ -331,7 +337,13 @@ function createRequisition_(payload) {
     ''
   ]]);
 
-  buildPrintReportSheet_(ss, reqId, null);
+  var pdfUrl = '';
+  try {
+    var pdfRes = generatePdfReport_(reqId);
+    pdfUrl = pdfRes && pdfRes.pdfUrl ? pdfRes.pdfUrl : '';
+  } catch (pdfErr) {
+    buildPrintReportSheet_(ss, reqId, null);
+  }
 
   var lineNotify = { ok: false, skipped: true };
   try {
@@ -342,6 +354,7 @@ function createRequisition_(payload) {
       requester: String(payload.requester || 'ไม่ระบุ'),
       status: status,
       note: String(payload.note || ''),
+      pdf_url: pdfUrl,
       items: validItems
     });
   } catch (err) {
@@ -353,6 +366,7 @@ function createRequisition_(payload) {
     req_id: reqId,
     total_items: itemRows.length,
     total_req_qty: totalReq,
+    pdf_url: pdfUrl,
     line_notify: lineNotify,
     requisitions: getRequisitionsWithItems_()
   };
@@ -401,7 +415,7 @@ function dispenseRequisition_(payload) {
         var dispQty = (itemMap[code] !== undefined && !isNaN(itemMap[code])) ? Math.max(0, itemMap[code]) : reqQty;
         itemSheet.getRange(i + 2, 9).setValue(dispQty);
         totalDispensed += dispQty;
-        dispensedItems.push({ drug_code: code, drug_name: drugName, dispensed_qty: dispQty });
+        dispensedItems.push({ drug_code: code, drug_name: drugName, req_qty: reqQty, dispensed_qty: dispQty });
       }
     }
   }
@@ -412,16 +426,22 @@ function dispenseRequisition_(payload) {
   reqSheet.getRange(reqRowIdx, 9).setValue(approverName);
   reqSheet.getRange(reqRowIdx, 10).setValue(nowIso_());
 
-  buildPrintReportSheet_(ss, reqId, null);
+  var pdfUrl = '';
+  try {
+    var pdfRes = generatePdfReport_(reqId);
+    pdfUrl = pdfRes && pdfRes.pdfUrl ? pdfRes.pdfUrl : '';
+  } catch (pdfErr) {
+    buildPrintReportSheet_(ss, reqId, null);
+  }
 
   var lineNotify = { ok: false, skipped: true };
   try {
-    lineNotify = notifyLineRequisitionDispensed_(reqId, approverName, dispensedItems, totalDispensed);
+    lineNotify = notifyLineRequisitionDispensed_(reqId, approverName, dispensedItems, totalDispensed, pdfUrl);
   } catch (err) {
     lineNotify = { ok: false, error: err.message || String(err) };
   }
 
-  return { ok: true, req_id: reqId, status: CONFIG.STATUS.DISPENSED, total_dispensed_qty: totalDispensed, line_notify: lineNotify };
+  return { ok: true, req_id: reqId, status: CONFIG.STATUS.DISPENSED, total_dispensed_qty: totalDispensed, pdf_url: pdfUrl, line_notify: lineNotify };
 }
 
 /**
@@ -454,6 +474,7 @@ function receiveRequisition_(payload) {
   var lastItemRow = itemSheet.getLastRow();
   var actor = String(payload.receiver || payload.actor || 'เจ้าหน้าที่คลังย่อย');
   var updatesCount = 0;
+  var receivedItems = [];
 
   if (lastItemRow >= 2) {
     var values = itemSheet.getRange(2, 1, lastItemRow - 1, 11).getValues();
@@ -461,9 +482,18 @@ function receiveRequisition_(payload) {
       if (String(values[i][1]) === reqId) {
         var code = String(values[i][3]);
         var drugName = String(values[i][4]);
-        var dispQty = Number(values[i][8]) || Number(values[i][7]) || 0;
+        var reqQty = Number(values[i][7]) || 0;
+        var dispQtyRaw = Number(values[i][8]) || 0;
+        var dispQty = dispQtyRaw || reqQty;
         var recvQty = (overrideMap[code] !== undefined && !isNaN(overrideMap[code])) ? Math.max(0, overrideMap[code]) : dispQty;
         itemSheet.getRange(i + 2, 10).setValue(recvQty);
+        receivedItems.push({
+          drug_code: code,
+          drug_name: drugName,
+          req_qty: reqQty,
+          dispensed_qty: dispQtyRaw,
+          received_qty: recvQty
+        });
 
         if (recvQty > 0) {
           var dRowIdx = findRowByColumnValue_(drugSheet, 1, code);
@@ -482,16 +512,22 @@ function receiveRequisition_(payload) {
 
   reqSheet.getRange(reqRowIdx, 5).setValue(CONFIG.STATUS.RECEIVED);
   reqSheet.getRange(reqRowIdx, 11).setValue(nowIso_());
-  buildPrintReportSheet_(ss, reqId, null);
+  var pdfUrl = '';
+  try {
+    var pdfRes = generatePdfReport_(reqId);
+    pdfUrl = pdfRes && pdfRes.pdfUrl ? pdfRes.pdfUrl : '';
+  } catch (pdfErr) {
+    buildPrintReportSheet_(ss, reqId, null);
+  }
 
   var lineNotify = { ok: false, skipped: true };
   try {
-    lineNotify = notifyLineRequisitionReceived_(reqId, actor, updatesCount);
+    lineNotify = notifyLineRequisitionReceived_(reqId, actor, updatesCount, receivedItems, pdfUrl);
   } catch (err) {
     lineNotify = { ok: false, error: err.message || String(err) };
   }
 
-  return { ok: true, req_id: reqId, status: CONFIG.STATUS.RECEIVED, updated_drugs: updatesCount, line_notify: lineNotify };
+  return { ok: true, req_id: reqId, status: CONFIG.STATUS.RECEIVED, updated_drugs: updatesCount, pdf_url: pdfUrl, line_notify: lineNotify };
 }
 
 /* ==================== Helpers ==================== */

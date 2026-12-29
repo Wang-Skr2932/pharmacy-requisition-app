@@ -13,6 +13,8 @@ function onOpen() {
     .addSeparator()
     .addItem('4. ทดสอบส่งแจ้งเตือน LINE', 'testLineFromMenu')
     .addItem('5. ส่งสรุปยาต่ำกว่า Min เข้า LINE', 'sendLowStockLineFromMenu')
+    .addItem('6. ส่งใบเบิกยาล่าสุดเข้า LINE', 'sendLatestRequisitionLineFromMenu')
+    .addItem('7. ส่งใบเบิกตามเลขที่เข้า LINE', 'promptSendRequisitionLineFromMenu')
     .addToUi();
 }
 
@@ -176,4 +178,23 @@ function testLineFromMenu() {
 function sendLowStockLineFromMenu() {
   var res = sendLowStockLineSummary();
   SpreadsheetApp.getUi().alert(res.ok ? 'ส่งสรุปยาต่ำกว่า Min เข้า LINE สำเร็จ!' : ('ยังส่งไม่สำเร็จ: ' + (res.reason || (res.errors || []).join('\n'))));
+}
+
+function sendLatestRequisitionLineFromMenu() {
+  var res = sendLatestRequisitionLine();
+  SpreadsheetApp.getUi().alert(res.ok ? 'ส่งใบเบิกยาล่าสุดเข้า LINE สำเร็จ!' : ('ยังส่งไม่สำเร็จ: ' + (res.reason || (res.errors || []).join('\n'))));
+}
+
+function promptSendRequisitionLineFromMenu() {
+  var ui = SpreadsheetApp.getUi();
+  var prompt = ui.prompt('ส่งใบเบิกยาเข้า LINE', 'กรุณาระบุเลขที่ใบเบิก (เช่น REQ-20261225-001):', ui.ButtonSet.OK_CANCEL);
+  if (prompt.getSelectedButton() !== ui.Button.OK) return;
+  var reqId = String(prompt.getResponseText() || '').trim();
+  if (!reqId) return;
+  try {
+    var res = notifyLineRequisitionById_(reqId);
+    ui.alert(res.ok ? ('ส่งใบเบิก ' + reqId + ' เข้า LINE สำเร็จ!') : ('ยังส่งไม่สำเร็จ: ' + (res.reason || (res.errors || []).join('\n'))));
+  } catch (err) {
+    ui.alert('เกิดข้อผิดพลาด: ' + (err.message || String(err)));
+  }
 }

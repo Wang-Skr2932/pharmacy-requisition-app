@@ -38,9 +38,10 @@ function getLineConfig_() {
 /**
  * ตัดข้อความยาวให้อยู่ภายในข้อจำกัดของ LINE (<= 4,500 ตัวอักษร/กล่อง และ <= 5 กล่อง)
  */
-function buildLineTextMessages_(text) {
+function buildLineTextMessages_(text, maxMessages) {
   var content = String(text || '').trim();
   if (!content) return [];
+  var limit = maxMessages && maxMessages > 0 ? Math.min(maxMessages, LINE_API.MAX_MESSAGES_PER_REQ) : LINE_API.MAX_MESSAGES_PER_REQ;
   var chunks = [];
   var lines = content.split('\n');
   var current = '';
@@ -50,21 +51,21 @@ function buildLineTextMessages_(text) {
     if ((current + '\n' + line).length > LINE_API.MAX_TEXT_LEN) {
       if (current) chunks.push(current);
       current = line.length > LINE_API.MAX_TEXT_LEN ? line.slice(0, LINE_API.MAX_TEXT_LEN - 3) + '...' : line;
-      if (chunks.length >= LINE_API.MAX_MESSAGES_PER_REQ - 1) break;
+      if (chunks.length >= limit - 1) break;
     } else {
       current = current ? (current + '\n' + line) : line;
     }
   }
-  if (current && chunks.length < LINE_API.MAX_MESSAGES_PER_REQ) {
+  if (current && chunks.length < limit) {
     chunks.push(current);
   }
   return chunks.map(function (t) { return { type: 'text', text: t }; });
 }
 
 /**
- * ส่ง Push Message ไปยัง LINE_TARGET_ID ทั้งหมด
+ * ส่ง Push Message Array ไปยัง LINE_TARGET_ID ทั้งหมด (สูงสุด 5 กล่อง/ครั้ง = นับ 1 ข้อความโควตา/ผู้รับ)
  */
-function pushLineText_(text, options) {
+function pushLineMessages_(messages, options) {
   var cfg = getLineConfig_();
   if (!cfg.token) {
     return { ok: false, skipped: true, reason: 'ยังไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ใน Script Properties' };
@@ -76,8 +77,8 @@ function pushLineText_(text, options) {
     return { ok: false, skipped: true, reason: 'ปิดการแจ้งเตือน LINE อยู่ (LINE_ENABLED=false)' };
   }
 
-  var messages = buildLineTextMessages_(text);
-  if (!messages.length) return { ok: false, skipped: true, reason: 'ไม่มีข้อความให้ส่ง' };
+  var payloadMsgs = (Array.isArray(messages) ? messages : []).filter(Boolean).slice(0, LINE_API.MAX_MESSAGES_PER_REQ);
+  if (!payloadMsgs.length) return { ok: false, skipped: true, reason: 'ไม่มีข้อความให้ส่ง' };
 
   var sent = 0;
   var errors = [];
@@ -86,7 +87,7 @@ function pushLineText_(text, options) {
       method: 'post',
       contentType: 'application/json',
       headers: { Authorization: 'Bearer ' + cfg.token },
-      payload: JSON.stringify({ to: to, messages: messages }),
+      payload: JSON.stringify({ to: to, messages: payloadMsgs }),
       muteHttpExceptions: true
     });
     var code = res.getResponseCode();
@@ -104,94 +105,285 @@ function pushLineText_(text, options) {
 }
 
 /**
- * ตอบกลับผ่าน Reply API (ฟรี ไม่หักโควตา Push รายเดือน)
+ * ส่ง Push Message ข้อความไปยัง LINE_TARGET_ID ทั้งหมด
  */
-function replyLineText_(replyToken, text) {
+function pushLineText_(text, options) {
+  return pushLineMessages_(buildLineTextMessages_(text), options);
+}
+
+/**
+ * ตอบกลับผ่าน Reply API ด้วย Message Array (ฟรี ไม่หักโควตา Push รายเดือน)
+ */
+function replyLineMessages_(replyToken, messages) {
   var cfg = getLineConfig_();
   if (!cfg.token || !replyToken) return false;
-  var messages = buildLineTextMessages_(text);
-  if (!messages.length) return false;
+  var payloadMsgs = (Array.isArray(messages) ? messages : []).filter(Boolean).slice(0, LINE_API.MAX_MESSAGES_PER_REQ);
+  if (!payloadMsgs.length) return false;
 
   var res = UrlFetchApp.fetch(LINE_API.REPLY_URL, {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + cfg.token },
-    payload: JSON.stringify({ replyToken: replyToken, messages: messages }),
+    payload: JSON.stringify({ replyToken: replyToken, messages: payloadMsgs }),
     muteHttpExceptions: true
   });
   return res.getResponseCode() >= 200 && res.getResponseCode() < 300;
 }
 
+/**
+ * ตอบกลับผ่าน Reply API แบบข้อความ (ฟรี ไม่หักโควตา Push รายเดือน)
+ */
+function replyLineText_(replyToken, text) {
+  return replyLineMessages_(replyToken, buildLineTextMessages_(text));
+}
+
 /* ==================== Notification Formatters ==================== */
 
-function notifyLineRequisitionCreated_(req) {
-  var ss = getSpreadsheet_();
-  var items = req.items || [];
+function getDrugUnitMap_() {
+  var map = {};
+  try {
+    var drugs = getDrugsList_();
+    drugs.forEach(function (d) {
+      if (d.drug_code) map[String(d.drug_code).trim()] = d.unit || '';
+    });
+  } catch (_) {}
+  return map;
+}
+
+function getRequisitionById_(reqId) {
+  var target = String(reqId || '').trim().toUpperCase();
+  if (!target) return null;
+  var reqs = getRequisitionsWithItems_();
+  for (var i = 0; i < reqs.length; i++) {
+    if (String(reqs[i].req_id || '').trim().toUpperCase() === target) {
+      return reqs[i];
+    }
+  }
+  return null;
+}
+
+function formatLineNumber_(n) {
+  var num = Number(n) || 0;
+  return num.toLocaleString('en-US');
+}
+
+function ensureRequisitionPdfUrl_(req) {
+  if (!req || !req.req_id) return '';
+  if (req.pdf_url && /^https?:\/\//i.test(String(req.pdf_url).trim())) {
+    return String(req.pdf_url).trim();
+  }
+  try {
+    if (typeof generatePdfReport_ === 'function') {
+      var res = generatePdfReport_(req.req_id);
+      if (res && res.pdfUrl) {
+        req.pdf_url = res.pdfUrl;
+        return res.pdfUrl;
+      }
+    }
+  } catch (_) {}
+  return '';
+}
+
+function buildLinePdfFlexMessage_(req) {
+  var pdfUrl = String(req && req.pdf_url || '').trim();
+  if (!pdfUrl || !/^https?:\/\//i.test(pdfUrl)) return null;
+
+  var fileName = 'ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม_' + (req.req_id || todayDate_()) + '.pdf';
+  return {
+    type: 'flex',
+    altText: 'ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (' + (req.req_id || '') + ') PDF',
+    contents: {
+      type: 'bubble',
+      size: 'kilo',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        contents: [
+          {
+            type: 'text',
+            text: '📄 ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม',
+            weight: 'bold',
+            size: 'sm',
+            color: '#0f766e',
+            wrap: true
+          },
+          {
+            type: 'text',
+            text: fileName,
+            size: 'xs',
+            color: '#475569',
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#0f766e',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: 'เปิดไฟล์ PDF',
+              uri: pdfUrl
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+/**
+ * สร้างข้อความแจ้งเตือนใบเบิกยา พร้อมรายการยา จำนวนเบิก และไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (PDF)
+ */
+function buildRequisitionLineText_(req, options) {
+  var opts = options || {};
+  var items = Array.isArray(req.items) ? req.items : [];
+  var unitMap = opts.unitMap || getDrugUnitMap_();
+  var title = opts.title || '📋 ใบเบิกยา';
+
   var lines = [
-    '📋 แจ้งเตือนใบเบิกยาใหม่',
+    title,
     'เลขที่: ' + req.req_id,
     'วันที่: ' + (req.req_date || todayDate_()),
     'หน่วยงาน: ' + (req.department || CONFIG.DEFAULT_UNIT_NAME),
     'ผู้เบิก: ' + (req.requester || 'ไม่ระบุ'),
     'สถานะ: ' + (req.status || CONFIG.STATUS.PENDING),
     '────────────────',
-    'รายการที่เบิก (' + items.length + ' รายการ):'
+    'รายการยาที่เบิก (' + items.length + ' รายการ):'
   ];
 
-  var totalQty = 0;
-  items.forEach(function (it, idx) {
-    var qty = Number(it.req_qty) || 0;
-    totalQty += qty;
-    var stockInfo = it.current_stock !== undefined ? (' [คงคลัง ' + it.current_stock + ']') : '';
-    lines.push((idx + 1) + '. ' + it.drug_name + ' — เบิก ' + qty + stockInfo);
-  });
+  if (!items.length) {
+    lines.push('(ไม่มีรายการยาในใบเบิกนี้)');
+  } else {
+    items.forEach(function (it, idx) {
+      var reqQty = Number(it.req_qty) || 0;
+      var dispQty = Number(it.dispensed_qty) || 0;
+      var recvQty = Number(it.received_qty) || 0;
+
+      var unit = it.unit || unitMap[String(it.drug_code || '').trim()] || 'หน่วย';
+      var qtyParts = ['เบิก ' + formatLineNumber_(reqQty) + ' ' + unit];
+      if (opts.showDispensed) {
+        qtyParts.push('จ่าย ' + formatLineNumber_(dispQty) + ' ' + unit);
+      }
+      if (opts.showReceived) {
+        qtyParts.push('รับเข้า ' + formatLineNumber_(recvQty) + ' ' + unit);
+      }
+
+      var drugName = String(it.drug_name || it.drug_code || 'ไม่ระบุชื่อยา').trim();
+      lines.push((idx + 1) + '. ' + drugName);
+      lines.push('   ' + qtyParts.join(' | '));
+    });
+  }
 
   lines.push('────────────────');
-  lines.push('รวมจำนวนเบิก: ' + totalQty.toLocaleString() + ' หน่วย');
-  if (req.note) lines.push('หมายเหตุ: ' + req.note);
-  lines.push('ดูข้อมูล: ' + ss.getUrl());
+  if (opts.approver || req.approver) {
+    lines.push('ผู้จ่ายยา: ' + (opts.approver || req.approver));
+  }
+  if (opts.receiver) {
+    lines.push('ผู้ตรวจรับ: ' + opts.receiver);
+  }
+  if (req.note && String(req.note).trim() !== '-') {
+    lines.push('หมายเหตุ: ' + req.note);
+  }
+  if (opts.footer) {
+    lines.push(opts.footer);
+  }
+  if (req.pdf_url) {
+    lines.push('ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (PDF):');
+    lines.push(req.pdf_url);
+  } else {
+    lines.push('ไฟล์ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม (PDF): กำลังรอสร้างไฟล์');
+  }
 
-  return pushLineText_(lines.join('\n'));
+  return lines.join('\n');
 }
 
-function notifyLineRequisitionById_(reqId) {
+function buildRequisitionLineMessages_(req, options) {
+  var opts = options || {};
+  if (opts.ensurePdf !== false) {
+    ensureRequisitionPdfUrl_(req);
+  }
+  var flexMsg = buildLinePdfFlexMessage_(req);
+  var textLimit = flexMsg ? (LINE_API.MAX_MESSAGES_PER_REQ - 1) : LINE_API.MAX_MESSAGES_PER_REQ;
+  var msgs = buildLineTextMessages_(buildRequisitionLineText_(req, opts), textLimit);
+  if (flexMsg) msgs.push(flexMsg);
+  return msgs;
+}
+
+function notifyLineRequisitionCreated_(req) {
+  return pushLineMessages_(buildRequisitionLineMessages_(req, {
+    title: '📋 แจ้งเตือนใบเบิกยาใหม่'
+  }));
+}
+
+function notifyLineRequisitionById_(reqId, options) {
   var id = String(reqId || '').trim();
   if (!id) throw new Error('กรุณาระบุเลขที่ใบเบิก');
-  var reqs = getRequisitionsWithItems_();
-  for (var i = 0; i < reqs.length; i++) {
-    if (String(reqs[i].req_id) === id) {
-      return notifyLineRequisitionCreated_(reqs[i]);
-    }
-  }
-  throw new Error('ไม่พบใบเบิก: ' + id);
+  var req = getRequisitionById_(id);
+  if (!req) throw new Error('ไม่พบใบเบิก: ' + id);
+
+  var opts = options || {};
+  var hasDispensed = req.status === CONFIG.STATUS.DISPENSED || req.status === CONFIG.STATUS.RECEIVED;
+  var hasReceived = req.status === CONFIG.STATUS.RECEIVED;
+  return pushLineMessages_(buildRequisitionLineMessages_(req, {
+    title: opts.title || '📋 รายการยาตามใบเบิก',
+    showDispensed: opts.showDispensed !== undefined ? opts.showDispensed : hasDispensed,
+    showReceived: opts.showReceived !== undefined ? opts.showReceived : hasReceived
+  }));
 }
 
-function notifyLineRequisitionDispensed_(reqId, approver, items, totalDispensed) {
-  var lines = [
-    '📦 แจ้งเตือนจ่ายยาแล้ว',
-    'เลขที่: ' + reqId,
-    'ผู้จ่ายยา: ' + (approver || 'เภสัชกรคลังใหญ่'),
-    'รวมจำนวนจ่าย: ' + Number(totalDispensed || 0).toLocaleString() + ' หน่วย'
-  ];
+function notifyLineRequisitionDispensed_(reqId, approver, items, totalDispensed, pdfUrl) {
+  var req = getRequisitionById_(reqId) || {
+    req_id: reqId,
+    req_date: todayDate_(),
+    department: CONFIG.DEFAULT_UNIT_NAME,
+    requester: '',
+    status: CONFIG.STATUS.DISPENSED,
+    items: items || []
+  };
   if (Array.isArray(items) && items.length) {
-    lines.push('────────────────');
-    items.slice(0, 30).forEach(function (it, idx) {
-      lines.push((idx + 1) + '. ' + it.drug_name + ' — จ่าย ' + it.dispensed_qty);
-    });
-    if (items.length > 30) lines.push('...และอีก ' + (items.length - 30) + ' รายการ');
+    req.items = items;
   }
-  lines.push('กรุณาตรวจรับยาเข้าคลังย่อยในระบบ');
-  return pushLineText_(lines.join('\n'));
+  if (pdfUrl) req.pdf_url = pdfUrl;
+  req.status = CONFIG.STATUS.DISPENSED;
+  req.approver = approver || 'เภสัชกรคลังใหญ่';
+
+  return pushLineMessages_(buildRequisitionLineMessages_(req, {
+    title: '📦 แจ้งเตือนจ่ายยาแล้ว',
+    showDispensed: true,
+    approver: req.approver,
+    footer: 'กรุณาตรวจรับยาเข้าคลังย่อยในระบบ'
+  }));
 }
 
-function notifyLineRequisitionReceived_(reqId, receiver, updatedCount) {
-  var msg = [
-    '✅ รับยาเข้าคลังย่อยเรียบร้อย',
-    'เลขที่: ' + reqId,
-    'ผู้ตรวจรับ: ' + (receiver || 'เจ้าหน้าที่คลังย่อย'),
-    'อัปเดตสต็อกแล้ว: ' + Number(updatedCount || 0) + ' รายการ'
-  ].join('\n');
-  return pushLineText_(msg);
+function notifyLineRequisitionReceived_(reqId, receiver, updatedCount, items, pdfUrl) {
+  var req = getRequisitionById_(reqId) || {
+    req_id: reqId,
+    req_date: todayDate_(),
+    department: CONFIG.DEFAULT_UNIT_NAME,
+    requester: '',
+    status: CONFIG.STATUS.RECEIVED,
+    items: items || []
+  };
+  if (Array.isArray(items) && items.length) {
+    req.items = items;
+  }
+  if (pdfUrl) req.pdf_url = pdfUrl;
+  req.status = CONFIG.STATUS.RECEIVED;
+
+  return pushLineMessages_(buildRequisitionLineMessages_(req, {
+    title: '✅ รับยาเข้าคลังย่อยเรียบร้อย',
+    showDispensed: true,
+    showReceived: true,
+    receiver: receiver || 'เจ้าหน้าที่คลังย่อย',
+    footer: 'อัปเดตสต็อกแล้ว: ' + Number(updatedCount || 0) + ' รายการ'
+  }));
 }
 
 function buildLowStockSummaryText_() {
@@ -203,21 +395,23 @@ function buildLowStockSummaryText_() {
   var lines = [
     '🚨 สรุปยาต่ำกว่า Min (' + todayDate_() + ')',
     'หมดสต็อก: ' + outList.length + ' รายการ | ต่ำกว่า Min: ' + lowList.length + ' รายการ',
-    'รวมควรเบิก: ' + totalSuggest.toLocaleString() + ' หน่วย'
+    'รวมควรเบิก: ' + formatLineNumber_(totalSuggest) + ' หน่วย'
   ];
 
   if (outList.length) {
     lines.push('────────────────');
     lines.push('🔴 หมดสต็อก (=0):');
     outList.forEach(function (d, i) {
-      lines.push((i + 1) + '. ' + d.drug_name + ' (ควรเบิก ' + d.suggested_req + ')');
+      var unit = d.unit || 'หน่วย';
+      lines.push((i + 1) + '. ' + d.drug_name + ' — ควรเบิก ' + formatLineNumber_(d.suggested_req) + ' ' + unit);
     });
   }
   if (lowList.length) {
     lines.push('────────────────');
     lines.push('🟡 ต่ำกว่า Min:');
     lowList.forEach(function (d, i) {
-      lines.push((i + 1) + '. ' + d.drug_name + ' (เหลือ ' + d.current_stock + '/' + d.min_stock + ' · เบิก ' + d.suggested_req + ')');
+      var unit = d.unit || 'หน่วย';
+      lines.push((i + 1) + '. ' + d.drug_name + ' — เหลือ ' + formatLineNumber_(d.current_stock) + '/' + formatLineNumber_(d.min_stock) + ' (ควรเบิก ' + formatLineNumber_(d.suggested_req) + ' ' + unit + ')');
     });
   }
   if (!outList.length && !lowList.length) {
@@ -226,8 +420,31 @@ function buildLowStockSummaryText_() {
   return lines.join('\n');
 }
 
+function buildRecentRequisitionsListText_() {
+  var reqs = getRequisitionsWithItems_();
+  if (!reqs.length) {
+    return 'ยังไม่มีใบเบิกยาในระบบครับ';
+  }
+  var lines = [
+    '📋 รายการใบเบิกยาล่าสุด (พิมพ์เลขที่ใบเบิกเพื่อดูรายการยา):'
+  ];
+  reqs.slice(0, 10).forEach(function (r, idx) {
+    var count = r.item_count || (r.items ? r.items.length : 0);
+    lines.push((idx + 1) + '. ' + r.req_id + ' (' + r.status + ') — ' + count + ' รายการ');
+  });
+  return lines.join('\n');
+}
+
 function sendLowStockLineSummary() {
   return pushLineText_(buildLowStockSummaryText_());
+}
+
+function sendLatestRequisitionLine() {
+  var reqs = getRequisitionsWithItems_();
+  if (!reqs.length) {
+    return { ok: false, skipped: true, reason: 'ยังไม่มีใบเบิกยาในระบบ' };
+  }
+  return notifyLineRequisitionById_(reqs[0].req_id);
 }
 
 function testLineNotify() {
@@ -237,7 +454,11 @@ function testLineNotify() {
     'ระบบ: ' + CONFIG.APP_NAME,
     'Google Sheet: ' + ss.getName(),
     'เวลา: ' + nowIso_(),
-    'พิมพ์ "สรุปยา" เพื่อดูยาต่ำกว่า Min ได้ฟรี (ไม่หักโควตา)'
+    'คำสั่งฟรี (ไม่หักโควตา):',
+    '- พิมพ์ "ใบเบิกล่าสุด" เพื่อดูรายการยาและไฟล์ PDF ใบล่าสุด',
+    '- พิมพ์เลขที่ใบเบิก เช่น "REQ-20261225-001" เพื่อดูตามใบเบิก',
+    '- พิมพ์ "ใบเบิก" เพื่อดูรายการเลขที่ใบเบิกล่าสุด',
+    '- พิมพ์ "สรุปยา" เพื่อดูยาต่ำกว่า Min'
   ].join('\n');
   return pushLineText_(text, { force: true });
 }
@@ -253,7 +474,8 @@ function handleLineWebhook_(body) {
 
   events.forEach(function (ev) {
     if (ev.type !== 'message' || !ev.message || ev.message.type !== 'text') return;
-    var text = String(ev.message.text || '').trim().toLowerCase();
+    var rawText = String(ev.message.text || '').trim();
+    var text = rawText.toLowerCase();
     var replyToken = ev.replyToken;
     var src = ev.source || {};
     var targetId = src.groupId || src.roomId || src.userId || '';
@@ -269,16 +491,29 @@ function handleLineWebhook_(body) {
         replyLineText_(replyToken, 'ยังไม่มีใบเบิกยาในระบบครับ');
       } else {
         var latest = reqs[0];
-        var lines = [
-          '📋 ใบเบิกล่าสุด: ' + latest.req_id,
-          'วันที่: ' + latest.req_date + ' | สถานะ: ' + latest.status,
-          'ผู้เบิก: ' + (latest.requester || '-'),
-          'รวม ' + latest.item_count + ' รายการ (' + latest.total_req_qty + ' หน่วย)'
-        ];
-        (latest.items || []).slice(0, 20).forEach(function (it, idx) {
-          lines.push((idx + 1) + '. ' + it.drug_name + ' — เบิก ' + it.req_qty + (it.dispensed_qty ? ' (จ่าย ' + it.dispensed_qty + ')' : ''));
-        });
-        replyLineText_(replyToken, lines.join('\n'));
+        var showDisp = latest.status === CONFIG.STATUS.DISPENSED || latest.status === CONFIG.STATUS.RECEIVED;
+        var showRecv = latest.status === CONFIG.STATUS.RECEIVED;
+        replyLineMessages_(replyToken, buildRequisitionLineMessages_(latest, {
+          title: '📋 ใบเบิกล่าสุด',
+          showDispensed: showDisp,
+          showReceived: showRecv
+        }));
+      }
+    } else if (text === 'ใบเบิก' || text === 'รายการใบเบิก') {
+      replyLineText_(replyToken, buildRecentRequisitionsListText_());
+    } else {
+      var reqMatch = rawText.match(/(?:ใบเบิก|ดูใบเบิก)?\s*(REQ-\d{8}-\d+)/i);
+      if (reqMatch && reqMatch[1]) {
+        var found = getRequisitionById_(reqMatch[1]);
+        if (!found) {
+          replyLineText_(replyToken, 'ไม่พบใบเบิกเลขที่ ' + reqMatch[1].toUpperCase() + ' ในระบบครับ');
+        } else {
+          replyLineMessages_(replyToken, buildRequisitionLineMessages_(found, {
+            title: '📋 รายการยาตามใบเบิก',
+            showDispensed: found.status === CONFIG.STATUS.DISPENSED || found.status === CONFIG.STATUS.RECEIVED,
+            showReceived: found.status === CONFIG.STATUS.RECEIVED
+          }));
+        }
       }
     }
   });

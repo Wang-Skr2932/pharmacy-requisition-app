@@ -175,7 +175,7 @@ function generatePdfReport_(reqId) {
     muteHttpExceptions: false
   }).getBlob();
 
-  var filename = 'ใบเบิกยา_' + (reqId || ('STOCK_' + todayDate_())) + '.pdf';
+  var filename = 'ใบเบิกเวชภัณฑ์ฝ่ายเภสัชกรรม_' + (reqId || ('STOCK_' + todayDate_())) + '.pdf';
   blob.setName(filename);
 
   var folder = getOrCreateDriveFolder_(CONFIG.PDF_FOLDER_NAME);
