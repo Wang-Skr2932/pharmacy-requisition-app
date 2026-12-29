@@ -109,13 +109,32 @@
   }
 
   /* ==================== GAS API Client ==================== */
+  function formatGasError(data, action) {
+    const raw = (data && (
+      data.error ||
+      data.reason ||
+      (Array.isArray(data.errors) && data.errors.length ? data.errors.join(' | ') : '')
+    )) || 'เกิดข้อผิดพลาดจาก GAS API';
+
+    if (String(raw).includes('ไม่รู้จัก POST action') && (action === 'sendRequisitionLine' || action === 'sendLatestRequisitionLine')) {
+      return `${raw} — กรุณาอัปเดตโค้ด Google Apps Script (gas/) แล้วกด Deploy > Manage deployments > New version`;
+    }
+    return raw;
+  }
+
   async function gasGet(action) {
     const url = new URL(state.gasUrl);
     url.searchParams.set('action', action);
     if (state.gasToken) url.searchParams.set('token', state.gasToken);
     const res = await fetch(url.toString(), { method: 'GET' });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'เกิดข้อผิดพลาดจาก GAS API');
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (_) {
+      throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON (HTTP ${res.status}) — ตรวจสอบ Web App URL (/exec) และสิทธิ์การเข้าถึง Anyone`);
+    }
+    if (!data.ok) throw new Error(formatGasError(data, action));
     return data;
   }
 
@@ -128,8 +147,14 @@
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(body)
     });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'เกิดข้อผิดพลาดจาก GAS API');
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (_) {
+      throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON (HTTP ${res.status}) — ตรวจสอบ Web App URL (/exec) และสิทธิ์การเข้าถึง Anyone`);
+    }
+    if (!data.ok) throw new Error(formatGasError(data, body.action));
     return data;
   }
 
@@ -244,7 +269,7 @@
     container.appendChild(el);
     setTimeout(() => {
       el.remove();
-    }, 3200);
+    }, kind === 'error' ? 8000 : 3500);
   }
 
   function openModal(id) {
@@ -689,6 +714,10 @@
         const res = await gasPost({ action: 'createRequisition', ...payload });
         state.requisitions = res.requisitions || state.requisitions;
         toast(`สร้างใบเบิก ${res.req_id} ใน Google Sheets สำเร็จ`, 'success');
+        if (res.line_notify && !res.line_notify.ok) {
+          const detail = res.line_notify.reason || res.line_notify.error || (Array.isArray(res.line_notify.errors) ? res.line_notify.errors.join(' | ') : '');
+          if (detail) toast('ส่งแจ้งเตือน LINE ไม่สำเร็จ: ' + detail, 'error');
+        }
       } else {
         const reqId = generateLocalReqId();
         const totalReq = items.reduce((s, it) => s + it.req_qty, 0);

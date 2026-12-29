@@ -99,7 +99,7 @@ function pushLineMessages_(messages, options) {
   });
 
   if (errors.length && sent === 0) {
-    return { ok: false, sentCount: 0, errors: errors };
+    return { ok: false, sentCount: 0, errors: errors, error: errors.join(' | ') };
   }
   return { ok: true, sentCount: sent, errors: errors };
 }
